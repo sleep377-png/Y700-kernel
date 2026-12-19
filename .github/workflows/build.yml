@@ -77,6 +77,10 @@ jobs:
           make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc HOSTCFLAGS="-Wno-error" \
             KCFLAGS="-D__ANDROID_COMMON_KERNEL__" \
             KERNELRELEASE="6.6.56-android15-8-g38447e018c92-ab12829524-4k" \
+            Image || \
+          make -j1 ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc HOSTCFLAGS="-Wno-error" \
+            KCFLAGS="-D__ANDROID_COMMON_KERNEL__" \
+            KERNELRELEASE="6.6.56-android15-8-g38447e018c92-ab12829524-4k" \
             Image
 
       - name: Package AnyKernel3
