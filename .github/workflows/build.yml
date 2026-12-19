@@ -23,9 +23,13 @@ jobs:
           unzip -q clang.zip -d toolchain/clang-r510928
           rm -f clang.zip
 
-      - name: Clone AOSP GKI kernel (android15-6.6-2024-11)
+      - name: Clone AOSP GKI kernel (android15-6.6-2024-11_r1)
         run: |
-          git clone --depth=1 -b android15-6.6-2024-11 https://android.googlesource.com/kernel/common kernel
+          mkdir -p kernel && cd kernel
+          git init -q
+          git remote add origin https://android.googlesource.com/kernel/common
+          git fetch --depth 1 origin refs/tags/android15-6.6-2024-11_r1
+          git checkout -q FETCH_HEAD
 
       - name: Integrate KernelSU-Next + SUSFS
         run: |
@@ -41,6 +45,11 @@ jobs:
           export PATH="$PWD/toolchain/clang-r510928/bin:$PATH"
           cp stock-config kernel/.config
           cd kernel
+          mkdir -p certs
+          openssl req -new -x509 -nodes -sha256 -days 36500 -newkey rsa:4096 \
+            -keyout certs/signing_key.pem -out certs/signing_key.x509 \
+            -subj "/CN=Android Kernel Build/"
+          cat certs/signing_key.x509 >> certs/signing_key.pem
           scripts/config --enable CONFIG_KSU
           scripts/config --disable CONFIG_KSU_LKM
           scripts/config --enable CONFIG_KSU_SUSFS
@@ -53,8 +62,9 @@ jobs:
           scripts/config --enable CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
           scripts/config --enable CONFIG_KSU_SUSFS_OPEN_REDIRECT
           scripts/config --enable CONFIG_KSU_SUSFS_SUS_MAP
-          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
-          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+          yes "" | make ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc olddefconfig
+          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc \
+            KCFLAGS="-D__ANDROID_COMMON_KERNEL__" \
             KERNELRELEASE="6.6.56-android15-8-g38447e018c92-ab12829524-4k" \
             Image
 
