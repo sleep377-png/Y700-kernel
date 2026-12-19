@@ -19,9 +19,9 @@ jobs:
       - name: Download AOSP Clang r510928
         run: |
           mkdir -p toolchain/clang-r510928
-          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r510928.tar.gz" -o clang.tar.gz
-          tar -xzf clang.tar.gz -C toolchain/clang-r510928
-          rm -f clang.tar.gz
+          curl -fL "https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/clang-r510928.zip" -o clang.zip
+          unzip -q clang.zip -d toolchain/clang-r510928
+          rm -f clang.zip
 
       - name: Clone AOSP GKI kernel (android15-6.6-2024-11)
         run: |
