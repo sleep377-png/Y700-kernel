@@ -1,0 +1,76 @@
+name: Build TB322FC Kernel (6.6.56 + KernelSU-Next + SUSFS)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev cpio \
+            python3 xz-utils zstd lz4 pahole rsync git curl zip unzip
+
+      - name: Download AOSP Clang r510928
+        run: |
+          mkdir -p toolchain/clang-r510928
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r510928.tar.gz" -o clang.tar.gz
+          tar -xzf clang.tar.gz -C toolchain/clang-r510928
+          rm -f clang.tar.gz
+
+      - name: Clone AOSP GKI kernel (android15-6.6-2024-11)
+        run: |
+          git clone --depth=1 -b android15-6.6-2024-11 https://android.googlesource.com/kernel/common kernel
+
+      - name: Integrate KernelSU-Next + SUSFS
+        run: |
+          cd kernel
+          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
+          git clone --depth=1 -b gki-android15-6.6 https://gitlab.com/simonpunk/susfs4ksu.git ../susfs4ksu
+          cp -r ../susfs4ksu/kernel_patches/fs/* fs/
+          cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
+          patch -p1 -N --forward < ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch || true
+
+      - name: Configure and Build Image
+        run: |
+          export PATH="$PWD/toolchain/clang-r510928/bin:$PATH"
+          cp stock-config kernel/.config
+          cd kernel
+          scripts/config --enable CONFIG_KSU
+          scripts/config --disable CONFIG_KSU_LKM
+          scripts/config --enable CONFIG_KSU_SUSFS
+          scripts/config --enable CONFIG_KSU_SUSFS_SUS_PATH
+          scripts/config --enable CONFIG_KSU_SUSFS_SUS_MOUNT
+          scripts/config --enable CONFIG_KSU_SUSFS_SUS_KSTAT
+          scripts/config --enable CONFIG_KSU_SUSFS_SPOOF_UNAME
+          scripts/config --enable CONFIG_KSU_SUSFS_ENABLE_LOG
+          scripts/config --enable CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+          scripts/config --enable CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+          scripts/config --enable CONFIG_KSU_SUSFS_OPEN_REDIRECT
+          scripts/config --enable CONFIG_KSU_SUSFS_SUS_MAP
+          make ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+          make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+            KERNELRELEASE="6.6.56-android15-8-g38447e018c92-ab12829524-4k" \
+            Image
+
+      - name: Package AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
+          rm -rf ak3/.git ak3/README.md
+          cp kernel/arch/arm64/boot/Image ak3/Image
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/' ak3/anykernel.sh
+          sed -i 's/BLOCK=.*/BLOCK=\/dev\/block\/bootdevice\/by-name\/boot;/' ak3/anykernel.sh
+          cd ak3 && zip -r9 ../TB322FC-6.6.56-KernelSU-Next-SUSFS-AnyKernel3.zip .
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TB322FC-6.6.56-SUSFS-Kernel
+          path: |
+            kernel/arch/arm64/boot/Image
+            TB322FC-6.6.56-KernelSU-Next-SUSFS-AnyKernel3.zip
