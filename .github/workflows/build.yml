@@ -23,22 +23,54 @@ jobs:
           unzip -q clang.zip -d toolchain/clang-r510928
           rm -f clang.zip
 
-      - name: Clone AOSP GKI kernel (android15-6.6-2024-11_r1)
+      - name: Clone exact TB322FC GKI kernel commit (38447e018c92)
         run: |
           mkdir -p kernel && cd kernel
           git init -q
           git remote add origin https://android.googlesource.com/kernel/common
-          git fetch --depth 1 origin refs/tags/android15-6.6-2024-11_r1
+          git fetch --depth 1 origin 38447e018c92f6ae182067a02a6954fa92b33a73
           git checkout -q FETCH_HEAD
 
-      - name: Integrate KernelSU-Next + SUSFS
+      - name: Integrate KernelSU-Next (dev-susfs) + SUSFS
         run: |
-          cd kernel
+          git clone -b gki-android15-6.6 https://gitlab.com/simonpunk/susfs4ksu.git susfs4ksu
+          cd susfs4ksu
+          git config user.email "ci@build.local"
+          git config user.name "CI"
+          git fetch https://gitlab.com/pershoot/susfs4ksu.git \
+            6387756d64b3ab9ececefc4523627a9ee05a7519 \
+            161c058fed5544a6573d87124f346dadd5c4962d
+          git cherry-pick 6387756d64b3ab9ececefc4523627a9ee05a7519
+          git cherry-pick 161c058fed5544a6573d87124f346dadd5c4962d
+          cd ../kernel
+
           curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/dev-susfs/kernel/setup.sh" | bash -s dev-susfs
-          git clone --depth=1 -b gki-android15-6.6 https://gitlab.com/simonpunk/susfs4ksu.git ../susfs4ksu
-          cp -r ../susfs4ksu/kernel_patches/fs/* fs/
-          cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
-          patch -p1 -N --forward < ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch || true
+
+          cp ../susfs4ksu/kernel_patches/fs/* fs/
+          cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
+
+          curl -fsSL "https://raw.githubusercontent.com/WildKernels/GKI_KernelSU_SUSFS/main/.github/scripts/susfs_guard_priority_helpers.py" -o /tmp/susfs_guard.py
+          python3 /tmp/susfs_guard.py fs/susfs.c
+
+          if ! grep -qxF '#include <trace/hooks/fs.h>' fs/namespace.c; then
+            sed -i '/#include <trace\/hooks\/blk.h>/a #include <trace/hooks/fs.h>' fs/namespace.c
+          fi
+          if ! grep -qxF '#include <linux/dma-buf.h>' fs/proc/base.c; then
+            sed -i '/^#include <linux\/cpufreq_times.h>$/a #include <linux/dma-buf.h>' fs/proc/base.c
+          fi
+          if ! grep -qxF '#include <linux/zswap.h>' mm/memory.c; then
+            sed -i '/^#include <linux\/sched\/sysctl.h>$/a #include <linux/zswap.h>' mm/memory.c
+          fi
+
+          curl -fsSL "https://raw.githubusercontent.com/WildKernels/GKI_KernelSU_SUSFS/main/.github/scripts/susfs_restore_context.py" -o /tmp/susfs_ctx.py
+          python3 /tmp/susfs_ctx.py ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch "$PWD"
+
+          patch -p1 < ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch
+
+          for f in $(find . -L -name selinux_hide.c -not -path '*/.git/*'); do
+            sed -i 's/if (security_dump_masked_av_fn)/if (security_dump_masked_av_fn != NULL)/g' "$f"
+            sed -i 's/if (context_struct_compute_av_fn)/if (context_struct_compute_av_fn != NULL)/g' "$f"
+          done
 
       - name: Configure and Build Image
         run: |
@@ -64,6 +96,7 @@ jobs:
           scripts/config --enable CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
           scripts/config --enable CONFIG_KSU_SUSFS_OPEN_REDIRECT
           scripts/config --enable CONFIG_KSU_SUSFS_SUS_MAP
+          scripts/config --enable CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
           scripts/config --disable CONFIG_TRIM_UNUSED_KSYMS
           scripts/config --set-str CONFIG_UNUSED_KSYMS_WHITELIST ""
           sed -i 's/-Werror//g' tools/lib/bpf/Makefile tools/bpf/resolve_btfids/Makefile 2>/dev/null || true
