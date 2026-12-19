@@ -34,7 +34,7 @@ jobs:
       - name: Integrate KernelSU-Next + SUSFS
         run: |
           cd kernel
-          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -s next
+          curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/4776e7cd67663a532ca49ec9523cc6e9739d6cf2/kernel/setup.sh" | bash -s 4776e7cd67663a532ca49ec9523cc6e9739d6cf2
           git clone --depth=1 -b gki-android15-6.6 https://gitlab.com/simonpunk/susfs4ksu.git ../susfs4ksu
           cp -r ../susfs4ksu/kernel_patches/fs/* fs/
           cp -r ../susfs4ksu/kernel_patches/include/linux/* include/linux/
@@ -42,7 +42,9 @@ jobs:
 
       - name: Configure and Build Image
         run: |
-          export PATH="$PWD/toolchain/clang-r510928/bin:$PATH"
+          CLANG_BIN="$(dirname "$(find "$PWD/toolchain" -name clang -type f | head -n 1)")"
+          export PATH="$CLANG_BIN:$PATH"
+          clang --version
           cp stock-config kernel/.config
           cd kernel
           mkdir -p certs
@@ -64,6 +66,10 @@ jobs:
           scripts/config --enable CONFIG_KSU_SUSFS_SUS_MAP
           yes "" | make ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc olddefconfig
           make -j$(nproc) ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc \
+            KCFLAGS="-D__ANDROID_COMMON_KERNEL__" \
+            KERNELRELEASE="6.6.56-android15-8-g38447e018c92-ab12829524-4k" \
+            Image || \
+          make -j1 ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC=gcc \
             KCFLAGS="-D__ANDROID_COMMON_KERNEL__" \
             KERNELRELEASE="6.6.56-android15-8-g38447e018c92-ab12829524-4k" \
             Image
